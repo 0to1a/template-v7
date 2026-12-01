@@ -22,13 +22,15 @@ make run                 # build the frontend, then run the single server proces
 
 Schema migrations are embedded in the binary and applied automatically at
 server startup (up only); no target here creates, drops, or resets the
-database itself.
+database itself. Go tests never touch `DATABASE_URL`: each test package that
+needs a database starts its own throwaway PostgreSQL under the temp dir and
+deletes it afterwards (`internal/platform/dbtest`).
 
 ## Make targets
 
 | Target | Purpose |
 |---|---|
-| `make bootstrap` | Install/download all dependencies (Go modules, Bun packages, Playwright's Chromium). The only target that installs anything. |
+| `make bootstrap` | Install/download all dependencies (Go modules, PostgreSQL binaries for Go tests, Bun packages, Playwright's Chromium). The only target that installs anything. |
 | `make gen` | Regenerate code from `apic.yaml` (Go + TS) and SQL (sqlc). |
 | `make check` | Done-signal: codegen, apic diff, gofmt, go vet, go test, web lint, typecheck, vitest, web build, go build. Run this once as the final gate before calling work done. |
 | `make run` | Build the frontend once, then run the single Go server process. |

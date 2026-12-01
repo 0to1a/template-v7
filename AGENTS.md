@@ -7,7 +7,7 @@
 Full-stack template: Go 1.27 + apic (REST/JSON) + PostgreSQL (pgx, sqlc, goose) backend, React 19 + TanStack Router SPA + shadcn/ui frontend (Bun, Vite), shipped as one binary with the SPA embedded. `apic.yaml` is the single contract: it generates the Go server plumbing and the TypeScript client.
 
 ## Commands
-- `make bootstrap`: the only target that installs anything (Go modules, Bun packages, Playwright Chromium).
+- `make bootstrap`: the only target that installs anything (Go modules, PostgreSQL binaries for Go tests, Bun packages, Playwright Chromium).
 - `make gen`: `apic generate` + `sqlc generate`. Run after any edit to `apic.yaml`, `db/queries` or `db/migrations`.
 - `make check`: done-signal. gen, web build, `apic diff`, gofmt, `go vet`, `go test`, web lint (prettier + eslint), typecheck, vitest, `go build`.
 - `make docs`: rebuilds `docs/routes.json` and `docs/templates.json` (tracked) plus `docs/route-catalog.html` and `docs/screenshots/` (gitignored) from fixtures; no backend or DB needed.
@@ -26,7 +26,8 @@ Full-stack template: Go 1.27 + apic (REST/JSON) + PostgreSQL (pgx, sqlc, goose) 
 |---|---|
 | Routes, request/response types, middlewares, crons | `apic.yaml` → `internal/gen/api` (Go, imported as `gen`) and `web/src/lib/gen/api.ts` |
 | Schema / queries | `db/migrations/*.sql` (goose `-- +goose Up/Down`, embedded by `db/embed.go`, applied at startup by `internal/platform/database/migrate.go`); `db/queries/<domain>.sql` → `internal/gen/db` |
-| Domain (analog `internal/user`) | `repository.go` (interface + sqlc adapter + own row types and sentinel errors), `service.go` (methods named after `apic.yaml` `name:`), `service_test.go` |
+| Domain (analog `internal/user`) | `repository.go` (interface + sqlc adapter + own row types and sentinel errors), `service.go` (methods named after `apic.yaml` `name:`), `service_test.go` (fake repo), `repository_test.go` (real SQL via `dbtest`) |
+| Test database | `internal/platform/dbtest`: `Main(m)` in `TestMain`; the first `Pool(t)` starts a throwaway PostgreSQL in the temp dir from a cached migrated snapshot (rebuilt when `db/migrations` changes), and each `Pool(t)` is the test's own freshly migrated database |
 | Wiring | `cmd/server/main.go`: `service` struct, constructors, `gen.RegisterRoutes`, `gen.RunCrons` |
 | Auth | `internal/auth`: `service.go` (login, refresh, logout), `otp.go`, `jwt.go` (`JWTManager`), `middleware.go` (`Middleware` → `Principal`), `firebase.go` (Google), `delivery.go` (`LoginCodeSender`), `repository.go`; SQL in `db/queries/auth.sql` |
 | Health + DB cron | `internal/health/service.go` (`GetHealth`, `CheckDatabase` for cron `check-database`) |
@@ -38,7 +39,7 @@ Full-stack template: Go 1.27 + apic (REST/JSON) + PostgreSQL (pgx, sqlc, goose) 
 | Route catalog | `web/docs/generate.ts`, fixtures `web/docs/fixtures` |
 
 Extension points:
-- **Endpoint**: query in `db/queries` (+ migration) → route in `apic.yaml` → `make gen` → repository method + service method (same name as the route's `name:`) → fake-repo test in `service_test.go` → fixture entry for any page that calls it.
+- **Endpoint**: query in `db/queries` (+ migration) → route in `apic.yaml` → `make gen` → repository method + service method (same name as the route's `name:`) → repository test in `repository_test.go` + fake-repo test in `service_test.go` → fixture entry for any page that calls it.
 - **Domain**: new `internal/<singular>` package mirroring `user`, then in `cmd/server/main.go` add the type alias, the embedded field in `service`, and the constructor call.
 - **Cron**: entry under `crons:` in `apic.yaml`; implement the PascalCase method (`check-database` → `CheckDatabase`) on a domain service.
 - **Page**: `web/src/routes/...tsx` (under `_authenticated/` if protected) + `web/docs/fixtures/<url path>.json` (`/` → `index.json`) with `title`, `description`, `states` → `make docs`, commit `docs/routes.json`.
@@ -48,7 +49,7 @@ Extension points:
 ## Rules and conventions
 - Services take the acting user from `req.Auth.ID` (the user's public UUID), never from a client-supplied id. Repositories expose their own structs and sentinel errors (`ErrUserNotFound`), not sqlc rows; services map sentinels to `gen.Error(gen.NotFound, ...)`.
 - Queries filter `deleted_at IS NULL` (soft delete) and address users by `public_uuid`.
-- Go tests are DB-free: a `fakeRepo` implementing the package's `Repository`, with status codes asserted via `errors.As(err, &st)` on `*gen.Status` (see `assertCode` in `internal/user/service_test.go`).
+- Repository tests run the real SQL on `dbtest.Pool(t)` (package `TestMain` calls `dbtest.Main(m)`; migrations applied, seed admin `00000000-0000-0000-0000-000000000001` present). Service tests stay DB-free: a `fakeRepo` implementing the package's `Repository`, with status codes asserted via `errors.As(err, &st)` on `*gen.Status` (see `assertCode` in `internal/user/service_test.go`).
 - Web: call the backend only through `api` from `@/lib/client`, with TanStack Query (`useQuery`/`useMutation`); `@` aliases `web/src`. Prettier uses tabs and single quotes. Vitest files are `web/src/**/*.test.ts` on jsdom.
 - Generated and gitignored, never committed or edited: `internal/gen/`, `web/src/lib/gen/`, `web/src/routeTree.gen.ts`, `web/dist/*` (except `.gitkeep`).
 - Fixture `api` values are response `data` payloads, or `{"$error": "<code>"}`; `web/docs/fixtures/_api.json` holds mocks shared by every route.
@@ -56,7 +57,7 @@ Extension points:
 
 ## Safety
 - A route is protected only if its group has `use: [auth]`. New routes go there unless deliberately public.
-- Tokens only in `web/src/lib/auth.ts`. Never log secrets. Never create/drop/reset PostgreSQL.
+- Tokens only in `web/src/lib/auth.ts`. Never log secrets. Never create/drop/reset an external PostgreSQL; tests use only the throwaway one from `internal/platform/dbtest`.
 
 ## Verify
 - Fixtures in `web/docs/fixtures`, keys `"METHOD /path"`. No browser E2E tests.

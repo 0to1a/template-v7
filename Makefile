@@ -1,6 +1,7 @@
 # Run `make help` for the list. PostgreSQL is external: the server applies
 # its embedded migrations at startup (up only), and no target here may
-# create, reset, or destroy the database.
+# create, reset, or destroy the database. Go tests start their own throwaway
+# PostgreSQL under the temp dir (internal/platform/dbtest), never DATABASE_URL.
 .NOTPARALLEL:
 
 # Recipes see the same .env the server reads via godotenv
@@ -38,6 +39,8 @@ _check-tools:
 bootstrap: _check-tools ## Install/download all dependencies (the only target that installs)
 	@echo "==> go mod download"
 	go mod download
+	@echo "==> caching PostgreSQL binaries for Go tests (internal/platform/dbtest)"
+	go test -count=1 ./internal/platform/dbtest
 	@echo "==> installing web dependencies"
 	cd web && bun install --frozen-lockfile
 	@echo "==> installing Playwright browser (used by make docs)"
