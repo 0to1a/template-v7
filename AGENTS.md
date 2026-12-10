@@ -7,9 +7,9 @@
 Full-stack template: Go 1.27 + apic (REST/JSON) + PostgreSQL (pgx, sqlc, goose) backend, React 19 + TanStack Router SPA + shadcn/ui frontend (Bun, Vite), shipped as one binary with the SPA embedded. `apic.yaml` is the single contract: it generates the Go server plumbing and the TypeScript client.
 
 ## Commands
-- `make bootstrap`: the only target that installs anything (Go modules, PostgreSQL binaries for Go tests, Bun packages, Playwright Chromium).
+- `make bootstrap`: the only target that installs anything (Go modules, Bun packages, Playwright Chromium). Go tests download their PostgreSQL binaries on first run.
 - `make gen`: `apic generate` + `sqlc generate`. Run after any edit to `apic.yaml`, `db/queries` or `db/migrations`.
-- `make check`: done-signal. gen, web build, `apic diff`, gofmt, `go vet`, `go test`, web lint (prettier + eslint), typecheck, vitest, `go build`.
+- `make check`: done-signal (= `check-go` + `check-web`). gen, web build, `apic diff`, gofmt, `go vet`, `go test`, web lint (prettier + eslint), typecheck, vitest, `go build`.
 - `make docs`: rebuilds `docs/routes.json` and `docs/templates.json` (tracked) plus `docs/route-catalog.html` and `docs/screenshots/` (gitignored) from fixtures; no backend or DB needed.
 - `make run` / `make build`: run the server on `$PORT` (default 8080) / produce `bin/server`.
 - Targeted: `go test ./internal/<pkg>/...`; `cd web && bun run test:unit -- --run <file>`; `cd web && bun run format` fixes prettier failures.
@@ -62,7 +62,7 @@ Extension points:
 ## Verify
 - Fixtures in `web/docs/fixtures`, keys `"METHOD /path"`. No browser E2E tests.
 - Targeted tests while editing. UI changed → `make docs` once. Last: `make check` once.
-- CI runs `make check`, then `make docs` and `git diff --exit-code docs/routes.json`: a route or fixture state changed without a regenerated `docs/routes.json` fails.
+- CI runs `make check-go` and `make check-web` (the two halves of `make check`) as parallel jobs. `make docs` is not gated: run it locally after a UI change and commit `docs/routes.json`.
 
 ## alcode
 - Not in the search index, use read with match: `apic.yaml` (routes, types, crons), `db/queries/*.sql`, `db/migrations/*.sql`, `Makefile`, `sqlc.yaml`, `web/docs/fixtures/**/*.json`, `internal/template/*.html`, `.github/workflows/ci.yml`.

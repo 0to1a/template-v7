@@ -8,7 +8,7 @@
 -include .env
 export
 
-.PHONY: help bootstrap gen check run build docs _check-tools _web
+.PHONY: help bootstrap gen check check-go check-web run build docs _check-tools _web
 
 # Not "./...": web/node_modules can ship vendored .go files we don't own
 GO_PKGS := ./cmd/... ./internal/... ./db ./web
@@ -39,8 +39,6 @@ _check-tools:
 bootstrap: _check-tools ## Install/download all dependencies (the only target that installs)
 	@echo "==> go mod download"
 	go mod download
-	@echo "==> caching PostgreSQL binaries for Go tests (internal/platform/dbtest)"
-	go test -count=1 ./internal/platform/dbtest
 	@echo "==> installing web dependencies"
 	cd web && bun install --frozen-lockfile
 	@echo "==> installing Playwright browser (used by make docs)"
@@ -56,7 +54,10 @@ gen: ## Regenerate code from apic.yaml (Go + TS) and SQL (sqlc)
 	apic generate
 	$(SQLC) generate
 
-check: _check-tools gen _web ## Done-signal: codegen, lint, tests, both builds (installs nothing)
+check: check-go check-web ## Done-signal: codegen, lint, tests, both builds (installs nothing)
+	@echo "==> make check passed"
+
+check-go: _check-tools gen ## The Go half of check (CI runs the halves in parallel)
 	@echo "==> apic diff"
 	apic diff
 	@echo "==> gofmt"
@@ -70,15 +71,16 @@ check: _check-tools gen _web ## Done-signal: codegen, lint, tests, both builds (
 	go vet $(GO_PKGS)
 	@echo "==> go test"
 	go test $(GO_PKGS)
+	@echo "==> go build"
+	go build $(GO_PKGS)
+
+check-web: _check-tools gen _web ## The web half of check
 	@echo "==> web lint"
 	cd web && bun run lint
 	@echo "==> web typecheck"
 	cd web && bun run typecheck
 	@echo "==> web unit tests (vitest)"
 	cd web && bun run test:unit -- --run --passWithNoTests
-	@echo "==> go build"
-	go build $(GO_PKGS)
-	@echo "==> make check passed"
 
 run: _check-tools gen _web ## Build the frontend once, then run the single Go process
 	@echo "==> running server on $${PORT:-8080}"

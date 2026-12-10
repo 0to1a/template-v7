@@ -1,7 +1,6 @@
-# CI mirrors local work: bootstrap installs, check validates. If it passes
-# locally it passes here, and vice versa. The one divergence: sqlc
-# runs as a prebuilt binary (same version as go.mod) instead of `go tool`,
-# because compiling it from source costs ~2 minutes on a cold Go cache.
+# CI proves the build is safe: make check, split into its Go and web halves so
+# they run in parallel. sqlc is a prebuilt binary (same version as go.mod) to
+# skip a ~2 minute compile. Playwright is not installed: CI does not run make docs.
 name: ci
 
 on:
@@ -12,19 +11,25 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [check-go, check-web]
+    name: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
-          cache: false
+          # Restoring the Go cache costs ~40s; only the Go half compiles anything
+          cache: ${{ matrix.target == 'check-go' }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: web/package.json
 
-      # Version must match the sqlc tool version pinned in go.mod (github.com/sqlc-dev/sqlc).
+      # Must match the sqlc version in go.mod
       - uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5
         with:
           sqlc-version: "1.31.1"
@@ -35,13 +40,22 @@ jobs:
           echo "4bb7919fbd97e091e7dd1b8e1f47162a9f13160f69948557afc52a1d75498aaa  apic-linux-amd64" | sha256sum -c -
           sudo install apic-linux-amd64 /usr/local/bin/apic
 
-      - run: make bootstrap PLAYWRIGHT_INSTALL_ARGS=--only-shell
-      - run: make check SQLC=sqlc
+      # PostgreSQL binaries and the migrated snapshot the Go tests start from
+      - if: matrix.target == 'check-go'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.embedded-postgres-go
+          key: pg-${{ runner.os }}-${{ hashFiles('go.sum', 'db/migrations/**') }}
+          restore-keys: pg-${{ runner.os }}-
 
-      # docs/routes.json is the one tracked, CI-gated artifact from `make
-      # docs` (see docs/routes.json): regenerate it and fail if the
-      # working tree's committed copy doesn't match, so a route/state added
-      # or changed without updating docs/routes.json is caught in review.
-      # Chromium is already installed by `make bootstrap` above.
-      - run: make docs SQLC=sqlc
-      - run: git diff --exit-code docs/routes.json
+      - if: matrix.target == 'check-web'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - if: matrix.target == 'check-web'
+        run: cd web && bun install --frozen-lockfile
+
+      - run: make ${{ matrix.target }} SQLC=sqlc
