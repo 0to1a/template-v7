@@ -66,6 +66,11 @@ func run() error {
 	}
 	defer pool.Close()
 
+	// The database may still be waking up or recovering; wait before migrating instead of exiting.
+	if err := database.WaitReady(ctx, pool.Ping, database.WaitAttempts, database.WaitDelay); err != nil {
+		return err
+	}
+
 	migrations, err := fs.Sub(dbfs.Migrations, "migrations")
 	if err != nil {
 		return err
